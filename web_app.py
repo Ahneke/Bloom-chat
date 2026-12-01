@@ -39,6 +39,10 @@ async def ws_chat(ws:WebSocket):
                 text=data.get('text','');limit=2000 if kind=='chat' else 80
                 if not isinstance(text,str) or not text.strip() or len(text)>limit:continue
                 msg['text']=text
+                if kind=='chat' and isinstance(data.get('reply_to'),dict):
+                    quote=data['reply_to']
+                    if isinstance(quote.get('username'),str) and isinstance(quote.get('text'),str):
+                        msg['reply_to']={'username':quote['username'][:24],'text':quote['text'][:120]}
             if kind=='chat' and isinstance(data.get('id'),str):msg['id']=data['id'][:80]
             if kind in ('chat','sticker'):
                 history.append(msg.copy())
