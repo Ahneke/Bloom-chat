@@ -26,7 +26,8 @@ async def ws_chat(ws:WebSocket):
                 await ws.send_json({'type':'joined','username':name});await broadcast({'type':'system','text':name+' joined'},ws);continue
             kind=data.get('type')
             if kind not in ('chat','sticker','voice'):continue
-            msg={'type':kind,'username':name}
+            # The browser listens for the canonical `message` event on chat frames.
+            msg={'type':'message' if kind=='chat' else kind,'username':name}
             if kind=='voice':
                 audio=data.get('audio','')
                 if not isinstance(audio,str) or len(audio)>1_500_000:continue
