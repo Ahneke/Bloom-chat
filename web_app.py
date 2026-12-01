@@ -1,7 +1,9 @@
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pathlib import Path
-import asyncio, json
+import asyncio, json, logging
+logging.basicConfig(level=logging.INFO)
+log=logging.getLogger("bloomchat")
 app=FastAPI(); peers={}; lock=asyncio.Lock()
 @app.get('/')
 def home(): return FileResponse(Path(__file__).parent/'static'/'index.html')
@@ -34,13 +36,20 @@ async def ws_chat(ws:WebSocket):
                 if not isinstance(text,str) or not text.strip() or len(text)>limit:continue
                 msg['text']=text
             if kind=='chat' and isinstance(data.get('id'),str):msg['id']=data['id'][:80]
-            await broadcast(msg)
+            if kind=='chat':
+                log.info("chat_received sender=%s chars=%d",name,len(msg['text']))
+                delivered=await broadcast(msg)
+                await ws.send_json({'type':'ack','id':msg.get('id'), 'recipients':max(0,delivered-1)})
+                log.info("chat_broadcast sender=%s delivered=%d",name,delivered)
+            else: await broadcast(msg)
     except (WebSocketDisconnect,ValueError):pass
     finally:
         async with lock:peers.pop(ws,None)
         if name:await broadcast({'type':'system','text':name+' left'})
 async def broadcast(msg,exclude=None):
     async with lock: targets=[p for p in peers if p is not exclude]
+    delivered=0
     for p in targets:
-        try:await p.send_json(msg)
-        except Exception:pass
+        try:await p.send_json(msg);delivered+=1
+        except Exception:log.exception("broadcast_failed recipient=%s",peers.get(p,"unknown"))
+    return delivered
