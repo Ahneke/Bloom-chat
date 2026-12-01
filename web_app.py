@@ -4,7 +4,7 @@ from pathlib import Path
 import asyncio, json, logging
 logging.basicConfig(level=logging.INFO)
 log=logging.getLogger("bloomchat")
-app=FastAPI(); peers={}; lock=asyncio.Lock()
+app=FastAPI(); peers={}; history=[]; lock=asyncio.Lock(); HISTORY_LIMIT=100
 @app.get('/')
 def home(): return FileResponse(Path(__file__).parent/'static'/'index.html')
 @app.get('/health')
@@ -23,7 +23,10 @@ async def ws_chat(ws:WebSocket):
                     if candidate.casefold() in (n.casefold() for n in peers.values()):
                         await ws.send_json({'type':'error','text':'That nickname is already in use.'});continue
                     name=candidate;peers[ws]=name
-                await ws.send_json({'type':'joined','username':name});await broadcast({'type':'system','text':name+' joined'},ws);continue
+                    previous=list(history)
+                await ws.send_json({'type':'joined','username':name})
+                await ws.send_json({'type':'history','items':previous})
+                await broadcast({'type':'system','text':name+' joined'},ws);continue
             kind=data.get('type')
             if kind not in ('chat','sticker','voice'):continue
             # The browser listens for the canonical `message` event on chat frames.
@@ -37,6 +40,9 @@ async def ws_chat(ws:WebSocket):
                 if not isinstance(text,str) or not text.strip() or len(text)>limit:continue
                 msg['text']=text
             if kind=='chat' and isinstance(data.get('id'),str):msg['id']=data['id'][:80]
+            if kind in ('chat','sticker'):
+                history.append(msg.copy())
+                if len(history)>HISTORY_LIMIT:del history[:-HISTORY_LIMIT]
             if kind=='chat':
                 log.info("chat_received sender=%s chars=%d",name,len(msg['text']))
                 delivered=await broadcast(msg)
