@@ -33,6 +33,7 @@ async def ws_chat(ws:WebSocket):
                 text=data.get('text','');limit=2000 if kind=='chat' else 80
                 if not isinstance(text,str) or not text.strip() or len(text)>limit:continue
                 msg['text']=text
+            if kind=='chat' and isinstance(data.get('id'),str):msg['id']=data['id'][:80]
             await broadcast(msg)
     except (WebSocketDisconnect,ValueError):pass
     finally:
