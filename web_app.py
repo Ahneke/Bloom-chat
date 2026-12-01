@@ -28,22 +28,34 @@ async def ws_chat(ws:WebSocket):
                 await ws.send_json({'type':'history','items':previous})
                 await broadcast({'type':'system','text':name+' joined'},ws);continue
             kind=data.get('type')
-            if kind not in ('chat','sticker','voice'):continue
+            if kind in ('call_offer','call_answer','call_ice','call_end'):
+                target=data.get('to','').strip()
+                recipient=next((p for p,n in peers.items() if n.casefold()==target.casefold()),None)
+                if not recipient:
+                    await ws.send_json({'type':'error','text':'That person is not connected.'});continue
+                signal={'type':kind,'from':name}
+                if kind in ('call_offer','call_answer'):signal['sdp']=data.get('sdp')
+                if kind=='call_ice':signal['candidate']=data.get('candidate')
+                await recipient.send_json(signal)
+                if kind=='call_offer':await ws.send_json({'type':'call_ringing','to':target})
+                continue
+            if kind not in ('chat','dm','sticker','voice'):continue
             # The browser listens for the canonical `message` event on chat frames.
-            msg={'type':'message' if kind=='chat' else kind,'username':name}
+            msg={'type':'message' if kind=='chat' else ('direct_message' if kind=='dm' else kind),'username':name}
             if kind=='voice':
                 audio=data.get('audio','')
                 if not isinstance(audio,str) or len(audio)>1_500_000:continue
                 msg['audio']=audio
+                msg['mime']=data.get('mime') if isinstance(data.get('mime'),str) else 'audio/webm'
             else:
-                text=data.get('text','');limit=2000 if kind=='chat' else 80
+                text=data.get('text','');limit=2000 if kind in ('chat','dm') else 80
                 if not isinstance(text,str) or not text.strip() or len(text)>limit:continue
                 msg['text']=text
-                if kind=='chat' and isinstance(data.get('reply_to'),dict):
+                if kind in ('chat','dm') and isinstance(data.get('reply_to'),dict):
                     quote=data['reply_to']
                     if isinstance(quote.get('username'),str) and isinstance(quote.get('text'),str):
                         msg['reply_to']={'username':quote['username'][:24],'text':quote['text'][:120]}
-            if kind=='chat' and isinstance(data.get('id'),str):msg['id']=data['id'][:80]
+            if kind in ('chat','dm') and isinstance(data.get('id'),str):msg['id']=data['id'][:80]
             if kind in ('chat','sticker'):
                 history.append(msg.copy())
                 if len(history)>HISTORY_LIMIT:del history[:-HISTORY_LIMIT]
@@ -52,6 +64,14 @@ async def ws_chat(ws:WebSocket):
                 delivered=await broadcast(msg)
                 await ws.send_json({'type':'ack','id':msg.get('id'), 'recipients':max(0,delivered-1)})
                 log.info("chat_broadcast sender=%s delivered=%d",name,delivered)
+            elif kind=='dm':
+                target=data.get('to','').strip()
+                recipient=next((p for p,n in peers.items() if n.casefold()==target.casefold()),None)
+                if not recipient:await ws.send_json({'type':'error','text':'That person is not connected.'});continue
+                msg['to']=target
+                await recipient.send_json(msg)
+                await ws.send_json(msg)
+                await ws.send_json({'type':'ack','id':msg.get('id'),'recipients':1})
             else: await broadcast(msg)
     except (WebSocketDisconnect,ValueError):pass
     finally:
