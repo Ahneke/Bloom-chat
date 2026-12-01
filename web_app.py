@@ -30,13 +30,24 @@ async def ws_chat(ws:WebSocket):
             kind=data.get('type')
             if kind in ('call_offer','call_answer','call_ice','call_end'):
                 target=data.get('to','').strip()
+                if not target or len(target)>24:
+                    await ws.send_json({'type':'error','text':'Enter the connected person’s nickname in “To nickname”.'});continue
                 recipient=next((p for p,n in peers.items() if n.casefold()==target.casefold()),None)
                 if not recipient:
                     await ws.send_json({'type':'error','text':'That person is not connected.'});continue
                 signal={'type':kind,'from':name}
-                if kind in ('call_offer','call_answer'):signal['sdp']=data.get('sdp')
-                if kind=='call_ice':signal['candidate']=data.get('candidate')
-                await recipient.send_json(signal)
+                if kind in ('call_offer','call_answer'):
+                    sdp=data.get('sdp')
+                    if not isinstance(sdp,dict) or sdp.get('type') not in ('offer','answer') or not isinstance(sdp.get('sdp'),str):
+                        await ws.send_json({'type':'error','text':'Call setup data was invalid. Please try calling again.'});continue
+                    signal['sdp']=sdp
+                if kind=='call_ice':
+                    candidate=data.get('candidate')
+                    if not isinstance(candidate,dict):continue
+                    signal['candidate']=candidate
+                try:await recipient.send_json(signal)
+                except Exception:
+                    await ws.send_json({'type':'error','text':'Could not reach that person. Ask them to reconnect and try again.'});continue
                 if kind=='call_offer':await ws.send_json({'type':'call_ringing','to':target})
                 continue
             if kind not in ('chat','dm','sticker','voice'):continue
@@ -44,7 +55,8 @@ async def ws_chat(ws:WebSocket):
             msg={'type':'message' if kind=='chat' else ('direct_message' if kind=='dm' else kind),'username':name}
             if kind=='voice':
                 audio=data.get('audio','')
-                if not isinstance(audio,str) or len(audio)>1_500_000:continue
+                if not isinstance(audio,str) or not audio or len(audio)>1_500_000:
+                    await ws.send_json({'type':'error','text':'Voice note was empty or too large. Please record a shorter note.'});continue
                 msg['audio']=audio
                 msg['mime']=data.get('mime') if isinstance(data.get('mime'),str) else 'audio/webm'
             else:
@@ -72,6 +84,9 @@ async def ws_chat(ws:WebSocket):
                 await recipient.send_json(msg)
                 await ws.send_json(msg)
                 await ws.send_json({'type':'ack','id':msg.get('id'),'recipients':1})
+            elif kind=='voice':
+                delivered=await broadcast(msg)
+                await ws.send_json({'type':'voice_ack','recipients':max(0,delivered-1)})
             else: await broadcast(msg)
     except (WebSocketDisconnect,ValueError):pass
     finally:
