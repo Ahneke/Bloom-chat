@@ -1,0 +1,7 @@
+flowchart LR
+  C1[Client Alice\nTCP socket] -->|TCP byte stream\nJSON lines| S[Chat server\nlistener plus per-client handler threads]
+  C2[Client Bob\nTCP socket] -->|TCP byte stream\nJSON lines| S
+  C3[Client Carol\nTCP socket] -->|TCP byte stream\nJSON lines| S
+  S -->|group broadcast| C1
+  S -->|group broadcast| C2
+  S -->|group broadcast| C3

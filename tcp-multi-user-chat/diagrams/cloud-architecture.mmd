@@ -1,0 +1,6 @@
+flowchart LR
+  A[Client A] -->|TCP port 5000\nJSON lines| SG[Security group\nTCP 5000 from client IPs\nSSH 22 from admin IP]
+  B[Client B] -->|TCP port 5000\nJSON lines| SG
+  SG -->|permitted TCP connection| VM[EC2 Linux VM\nPython multi-client chat server]
+  VM -->|broadcast over each socket| A
+  VM -->|broadcast over each socket| B

@@ -1,0 +1,45 @@
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from pathlib import Path
+import asyncio, json
+app=FastAPI(); peers={}; lock=asyncio.Lock()
+@app.get('/')
+def home(): return FileResponse(Path(__file__).parent/'static'/'index.html')
+@app.get('/health')
+def health(): return {'ok':True}
+@app.websocket('/ws')
+async def ws_chat(ws:WebSocket):
+    await ws.accept(); name=None
+    try:
+        while True:
+            data=json.loads(await ws.receive_text())
+            if name is None:
+                candidate=data.get('username','').strip()
+                if data.get('type')!='join' or not candidate or len(candidate)>24:
+                    await ws.send_json({'type':'error','text':'Enter a nickname up to 24 characters.'});continue
+                async with lock:
+                    if candidate.casefold() in (n.casefold() for n in peers.values()):
+                        await ws.send_json({'type':'error','text':'That nickname is already in use.'});continue
+                    name=candidate;peers[ws]=name
+                await ws.send_json({'type':'joined','username':name});await broadcast({'type':'system','text':name+' joined'},ws);continue
+            kind=data.get('type')
+            if kind not in ('chat','sticker','voice'):continue
+            msg={'type':kind,'username':name}
+            if kind=='voice':
+                audio=data.get('audio','')
+                if not isinstance(audio,str) or len(audio)>1_500_000:continue
+                msg['audio']=audio
+            else:
+                text=data.get('text','');limit=2000 if kind=='chat' else 80
+                if not isinstance(text,str) or not text.strip() or len(text)>limit:continue
+                msg['text']=text
+            await broadcast(msg)
+    except (WebSocketDisconnect,ValueError):pass
+    finally:
+        async with lock:peers.pop(ws,None)
+        if name:await broadcast({'type':'system','text':name+' left'})
+async def broadcast(msg,exclude=None):
+    async with lock: targets=[p for p in peers if p is not exclude]
+    for p in targets:
+        try:await p.send_json(msg)
+        except Exception:pass
